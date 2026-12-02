@@ -1,0 +1,251 @@
+---
+title: "Analisis UAS ~ UTS: Perbandingan Regresi, Korelasi Komponen, dan Uji t"
+author: "enzo"
+date: "2026-11-30"
+output:
+  html_document:
+    df_print: paged
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.align = "center", dpi = 150)
+
+# Instal paket hanya jika belum ada
+for (p in c("MASS", "quantreg", "boot", "lmtest", "sandwich"))
+  if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+
+library(MASS)      # rlm()
+library(quantreg)  # rq()
+library(boot)      # boot(), boot.ci()
+library(lmtest)    # coeftest()
+library(sandwich)  # vcovHC()
+```
+
+# 1. Membaca Dataset
+
+Dataset dibaca dari file CSV (menggantikan pembacaan PDF pada kode awal), sehingga kedua analisis memakai sumber data yang sama.
+
+```{r data}
+file_data <- "Dataset Tugas Besar ADS - Data Mentah.csv"   # ganti jika nama file berbeda
+raw <- read.csv(file_data, check.names = FALSE, stringsAsFactors = FALSE)
+
+df_full <- data.frame(
+  No             = raw[["NIM"]],
+  Observasi      = raw[["Observasi (Praktik)"]],
+  Unjuk_Kerja    = raw[["Unjuk Kerja (Presentasi)"]],
+  Tes_Lisan      = raw[["Tes Lisan (Tugas Kelompok)"]],
+  Tugas_Individu = raw[["Tugas Individu"]],
+  UTS            = raw[["Tes Tulis (UTS)"]],
+  UAS            = raw[["Tes Tulis (UAS)"]],
+  Partisipasi    = raw[["Partisipasi (Quiz)"]],
+  Laporan_Proyek = raw[["Laporan Hasil Proyek"]],
+  Nilai_Akhir    = raw[["Nilai Akhir"]]
+)
+df_full <- df_full[order(df_full$No), ]
+
+# Data untuk regresi UAS ~ UTS
+df_nilai <- na.omit(data.frame(Uts = df_full$UTS, Uas = df_full$UAS))
+cat("Jumlah observasi:", nrow(df_nilai), "\n")
+```
+
+# 2. Tiga Model Regresi (UAS \~ UTS)
+
+```{r model}
+model_ols    <- lm(Uas ~ Uts, data = df_nilai)
+model_robust <- rlm(Uas ~ Uts, data = df_nilai)
+model_median <- rq(Uas ~ Uts, tau = 0.5, data = df_nilai)
+
+cat("=== Ringkasan Koefisien Model (UAS ~ UTS) ===\n")
+cat("OLS (Intercept, Slope):            ", coef(model_ols), "\n")
+cat("Robust Huber (Intercept, Slope):   ", coef(model_robust), "\n")
+cat("Quantile tau=0.5 (Intercept, Slope):", coef(model_median), "\n")
+```
+
+# 3. Bootstrap Slope UTS (R = 2000)
+
+```{r bootstrap}
+set.seed(123)
+fungsi_boot <- function(data, indeks) {
+  d <- data[indeks, ]
+  coef(lm(Uas ~ Uts, data = d))
+}
+hasil_boot <- boot(data = df_nilai, statistic = fungsi_boot, R = 2000)
+cat("=== Bootstrap 95% CI Slope UTS (R = 2000) ===\n")
+print(boot.ci(hasil_boot, type = c("perc", "bca"), index = 2))
+```
+
+# 4. Korelasi Komponen terhadap Nilai Akhir
+
+```{r korelasi}
+komponen_cols <- c("UAS", "Observasi", "Tes_Lisan", "UTS",
+                   "Partisipasi", "Tugas_Individu", "Unjuk_Kerja", "Laporan_Proyek")
+komponen_label <- c("Tes Tulis (UAS)", "Observasi (Praktik)", "Tes Lisan (Kelompok)",
+                    "Tes Tulis (UTS)", "Partisipasi (Quiz)", "Tugas Individu",
+                    "Unjuk Kerja (Presentasi)", "Laporan Proyek")
+korelasi_vals <- sapply(komponen_cols, function(kol)
+  cor(df_full[[kol]], df_full$Nilai_Akhir, method = "pearson"))
+
+data.frame(Komponen = komponen_label, Korelasi = round(korelasi_vals, 3),
+           row.names = NULL)
+```
+
+# 5. Visualisasi: Regresi dan Korelasi
+
+```{r grafik-regresi-korelasi, fig.width=12, fig.height=5}
+gambar_regresi_korelasi <- function() {
+  par(mfrow = c(1, 2))
+
+  # --- Panel kiri: scatter plot & 3 garis regresi ---
+  par(mar = c(5, 5, 3.5, 2))
+  plot(df_nilai$Uts, df_nilai$Uas,
+       main = sprintf("Perbandingan Garis Regresi UAS ~ UTS (n = %d)", nrow(df_nilai)),
+       xlab = "Nilai UTS", ylab = "Nilai UAS",
+       xlim = c(-2, 65), ylim = c(-4, 100),
+       pch = 19, col = rgb(0.27, 0.51, 0.71, 0.65), cex = 1.1)
+  grid(col = "gray85", lty = "dotted")
+  abline(model_ols,    col = "#D62728", lwd = 2.2, lty = 2)
+  abline(model_robust, col = "#2CA02C", lwd = 2.5, lty = 1)
+  abline(model_median, col = "#7A3EB1", lwd = 2.5, lty = 1)
+  legend("topleft",
+         legend = c(
+           sprintf("OLS (%.2f + %.3fx)", coef(model_ols)[1], coef(model_ols)[2]),
+           sprintf("Robust Huber (%.2f + %.3fx)", coef(model_robust)[1], coef(model_robust)[2]),
+           sprintf("Kuantil tau=0.5 (%.2f + %.3fx)", coef(model_median)[1], coef(model_median)[2])),
+         col = c("#D62728", "#2CA02C", "#7A3EB1"),
+         lty = c(2, 1, 1), lwd = c(2.2, 2.5, 2.5),
+         bg = rgb(1, 1, 1, 0.88), box.lty = 0, cex = 0.85)
+
+  # --- Panel kanan: korelasi komponen vs nilai akhir ---
+  par(mar = c(5, 9.5, 3.5, 3))
+  y_pos <- barplot(rev(korelasi_vals), names.arg = rev(komponen_label),
+                   horiz = TRUE, las = 1, xlim = c(0, 0.82),
+                   col = "#2B6CB0", border = NA,
+                   xlab = "Korelasi Pearson terhadap Nilai Akhir",
+                   main = "Korelasi Komponen Penilaian vs Nilai Akhir",
+                   cex.names = 0.85)
+  grid(nx = NULL, ny = NA, col = "gray85", lty = "dotted")
+  barplot(unname(rev(korelasi_vals)), names.arg = rep("", length(korelasi_vals)),
+          horiz = TRUE, xlim = c(0, 0.82),
+          col = "#2B6CB0", border = NA, axes = FALSE, add = TRUE)
+  text(x = rev(korelasi_vals) + 0.015, y = y_pos,
+       labels = sprintf("%.3f", rev(korelasi_vals)),
+       pos = 4, cex = 0.85, font = 2, col = "#1A202C")
+}
+
+gambar_regresi_korelasi()
+
+# Simpan juga sebagai file PNG
+png("perbandingan_regresi_dan_korelasi.png", width = 1800, height = 750, res = 150)
+gambar_regresi_korelasi()
+invisible(dev.off())
+```
+
+# 6. Uji t Slope UTS (SE Robust HC3)
+
+```{r uji-t}
+dat   <- data.frame(UTS = df_nilai$Uts, UAS = df_nilai$Uas)
+ols   <- lm(UAS ~ UTS, data = dat)
+uji   <- coeftest(ols, vcov = vcovHC(ols, type = "HC3"))["UTS", ]
+b1    <- unname(uji["Estimate"]);  se    <- unname(uji["Std. Error"])
+t_hit <- unname(uji["t value"]);   p_val <- unname(uji["Pr(>|t|)"])
+db     <- df.residual(ols)
+alpha  <- 0.05
+t_krit <- qt(1 - alpha / 2, db)
+ci     <- b1 + c(-1, 1) * t_krit * se
+
+cat(sprintf("t hitung = %.3f | df = %d | t kritis = +/-%.3f | p = %.2e\n",
+            t_hit, db, t_krit, p_val))
+```
+
+# 7. Visualisasi: Distribusi t dan Daerah Penolakan H~0~
+
+```{r dist-t, fig.width=9, fig.height=5.8}
+col_tolak  <- "#D64545"
+col_obs    <- "#1F5FA8"
+
+x  <- seq(-7.5, 7.5, length.out = 1500)
+fx <- dt(x, db)
+
+par(mfrow = c(1, 1), mar = c(4.8, 4.6, 4, 1.5), bty = "n")
+plot(x, fx, type = "n", xlim = c(-7.5, 7.5), ylim = c(-0.012, 0.5),
+     yaxs = "i", axes = FALSE, xlab = "", ylab = "")
+
+# (1) Daerah terima: gradasi vertikal
+K   <- 300
+ys  <- seq(0, max(fx), length.out = K + 1)
+dy  <- ys[2] - ys[1]
+pal_biru <- colorRampPalette(c("#EAF3FC", "#9CC3EA", "#2F6DB5"))(K)
+for (k in seq_len(K)) {
+  idx <- which(fx >= ys[k] & abs(x) <= t_krit)
+  if (length(idx))
+    rect(min(x[idx]), ys[k], max(x[idx]), ys[k + 1] + dy * 0.6,
+         col = pal_biru[k], border = NA)
+}
+
+# (2) Daerah tolak: gradasi horizontal
+dx <- x[2] - x[1]
+pal_merah <- colorRampPalette(c("#C62F2F", "#F0A0A0", "#FBE0E0"))(100)
+idx_t <- which(abs(x) > t_krit & fx > 1e-5)
+jarak <- pmin(1, (abs(x[idx_t]) - t_krit) / 2.6)
+rect(x[idx_t] - dx * 0.6, 0, x[idx_t] + dx * 0.6, fx[idx_t],
+     col = pal_merah[pmax(1, ceiling(jarak * 100))], border = NA)
+
+# Kurva dengan gradasi warna + efek glow
+pal_garis <- colorRampPalette(c("#1B4F9C", "#4C6FD0", "#9B59B6", "#D64545"))(200)
+ik   <- which(fx > 4e-4)
+xk   <- x[ik]; fk <- fx[ik]; nk <- length(ik)
+u    <- pmin(1, abs(xk) / 3.3)
+cols <- pal_garis[pmax(1, ceiling(u * 200))]
+for (w in c(14, 9, 5)) {
+  segments(xk[-nk], fk[-nk], xk[-1], fk[-1], lwd = w, lend = 1,
+           col = adjustcolor(cols[-nk], alpha.f = 0.07 * (15 - w) / 5 + 0.03))
+}
+segments(xk[-nk], fk[-nk], xk[-1], fk[-1], lwd = 3.6, lend = 1, col = cols[-nk])
+
+# Sumbu
+axis(1, at = -7:7, pos = 0, lwd = 1.3, col = "grey45", col.ticks = "grey45",
+     col.axis = "grey30", cex.axis = 0.95)
+axis(2, at = seq(0, 0.4, 0.1), las = 1, lwd = 1.3, col = "grey45",
+     col.ticks = "grey45", col.axis = "grey30", cex.axis = 0.9)
+mtext("Kepadatan", side = 2, line = 3.2, cex = 1, col = "grey25")
+mtext("Nilai statistik t", side = 1, line = 3, cex = 1, col = "grey25")
+
+# Garis batas kritis
+for (s in c(-1, 1)) {
+  segments(s * t_krit, 0, s * t_krit, 0.44, lty = 2, lwd = 1.6, col = col_tolak)
+  text(s * t_krit, 0.465, sprintf("%+.2f", s * t_krit), col = col_tolak,
+       font = 2, cex = 0.95)
+}
+
+# Label daerah
+for (s in c(-1, 1)) {
+  text(s * 4.1, 0.115, "Daerah tolak H0\n2.5%", col = col_tolak, font = 2, cex = 0.9)
+  arrows(s * 3.5, 0.085, s * 2.65, 0.012, length = 0.08, lwd = 1.5, col = col_tolak)
+}
+
+# t hitung
+segments(t_hit, 0, t_hit, 0.30, lwd = 3, col = col_obs)
+points(t_hit, 0, pch = 18, cex = 2.6, col = col_obs)
+text(t_hit, 0.355, sprintf("t hitung = %.2f", t_hit), col = col_obs, font = 2, cex = 1.1)
+text(t_hit, 0.325, sprintf("p %s", ifelse(p_val < 1e-4, "< 0.0001",
+                                          sprintf("= %.4f", p_val))),
+     col = col_obs, font = 2, cex = 0.95)
+
+# Kotak ringkasan
+box_x <- -7.4; box_y <- 0.405; gap <- 0.03
+rect(box_x, box_y - 4 * gap - 0.012, box_x + 3.7, box_y + 0.028,
+     col = "white", border = "grey75")
+lab <- c("Slope (OLS)", "SE (HC3)", "CI 95%", "df")
+val <- c(sprintf("%.3f", b1), sprintf("%.3f", se),
+         sprintf("[%.3f; %.3f]", ci[1], ci[2]), sprintf("%d", db))
+for (i in 1:4) {
+  yy <- box_y - (i - 1) * gap
+  text(box_x + 0.15, yy, lab[i], adj = c(0, 1), cex = 0.85, col = "grey35")
+  text(box_x + 3.55, yy, val[i], adj = c(1, 1), cex = 0.85, col = "grey10", font = 2)
+}
+
+mtext("Uji t Slope: Pengaruh UTS terhadap UAS", side = 3, line = 1.5,
+      font = 2, cex = 1.35)
+```
